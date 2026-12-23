@@ -1,0 +1,4 @@
+- insert:
+    - id: token-usage-view
+      name: 'dsh-token-usage-view'
+      config: {}

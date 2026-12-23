@@ -1,0 +1,55 @@
+{
+  "name": "dsh-token-usage-view",
+  "version": "0.2.0",
+  "description": "A compact sidebar token meter with today and cumulative usage, a detailed popup, and its own live ledger.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shi01485/dsh-token-usage-view.git"
+  },
+  "homepage": "https://github.com/shi01485/dsh-token-usage-view#readme",
+  "bugs": {
+    "url": "https://github.com/shi01485/dsh-token-usage-view/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "deepseek-harness",
+    "token-usage",
+    "usage-meter"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "usage.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "docs",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-connection"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test usage.test.js host.test.js client.test.js"
+  }
+}
