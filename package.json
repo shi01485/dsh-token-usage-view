@@ -1,7 +1,7 @@
 {
   "name": "dsh-token-usage-view",
-  "version": "0.2.0",
-  "description": "A compact sidebar token meter with today and cumulative usage, a detailed popup, and its own live ledger.",
+  "version": "0.3.0",
+  "description": "A compact sidebar token meter with range summaries, a 30-day trend, cache and average stats, model breakdowns, and its own live ledger.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -16,7 +16,8 @@
     "dsh",
     "deepseek-harness",
     "token-usage",
-    "usage-meter"
+    "usage-meter",
+    "usage-analytics"
   ],
   "type": "module",
   "exports": {

@@ -9,6 +9,8 @@ const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const LEDGER_FORMAT = 'dsh-token-usage-view';
 const LEDGER_DIRECTORY = 'dsh-token-usage-view';
 const LEDGER_FILENAME = 'usage-ledger.json';
+const TREND_DAYS = 30;
+const RANGE_KEYS = ['today', 'yesterday', 'week', 'month', 'last30', 'allTime'];
 
 function nonNegative(value) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
@@ -92,43 +94,100 @@ function modelRows(map) {
     .sort((a, b) => b.totals.totalTokens - a.totals.totalTokens || b.totals.calls - a.totals.calls || a.model.localeCompare(b.model));
 }
 
+function shiftDayKey(dayKey, delta) {
+  const [year, month, day] = dayKey.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + delta);
+  return localDayKey(date.getTime());
+}
+
+// Calendar boundaries for the ranges offered by the UI. Every range ends today;
+// "week" starts on Monday and "last30" counts today as one of its 30 days.
+function rangeBounds(todayKey) {
+  const weekday = (new Date(`${todayKey}T12:00:00`).getDay() + 6) % 7;
+  const yesterdayKey = shiftDayKey(todayKey, -1);
+  return {
+    today: [todayKey, todayKey],
+    yesterday: [yesterdayKey, yesterdayKey],
+    week: [shiftDayKey(todayKey, -weekday), todayKey],
+    month: [`${todayKey.slice(0, 8)}01`, todayKey],
+    last30: [shiftDayKey(todayKey, -(TREND_DAYS - 1)), todayKey],
+  };
+}
+
+function accumulateDays(entries) {
+  const totals = emptyTotals();
+  const models = new Map();
+  for (const entry of entries) {
+    addTotals(totals, entry.totals);
+    for (const row of entry.models) addModel(models, row.provider, row.model, row.totals);
+  }
+  return { totals, models: modelRows(models), activeDays: entries.length };
+}
+
 function summarize(days, now, source, extra = {}) {
   const todayKey = localDayKey(now);
-  const today = emptyTotals();
-  const allTime = emptyTotals();
-  const todayModels = new Map();
-  const allModels = new Map();
-  const activeDays = [];
+  const entries = [];
   for (const dayKey of [...days.keys()].sort()) {
     if (!isDayKey(dayKey)) continue;
-    const models = days.get(dayKey);
-    let dayHasUsage = false;
-    for (const row of models.values()) {
+    const totals = emptyTotals();
+    const models = new Map();
+    for (const row of days.get(dayKey).values()) {
       if (row.totals.totalTokens <= 0 && row.totals.calls <= 0) continue;
-      dayHasUsage = true;
-      addTotals(allTime, row.totals);
-      addModel(allModels, row.provider, row.model, row.totals);
-      if (dayKey === todayKey) {
-        addTotals(today, row.totals);
-        addModel(todayModels, row.provider, row.model, row.totals);
-      }
+      addTotals(totals, row.totals);
+      addModel(models, row.provider, row.model, row.totals);
     }
-    if (dayHasUsage) activeDays.push(dayKey);
+    if (totals.totalTokens <= 0 && totals.calls <= 0) continue;
+    entries.push({ day: dayKey, totals, models: modelRows(models) });
   }
+  const activeDays = entries.map((entry) => entry.day);
+  const bounds = rangeBounds(todayKey);
+  const ranges = {};
+  for (const key of RANGE_KEYS) {
+    if (key === 'allTime') {
+      ranges[key] = {
+        ...accumulateDays(entries),
+        from: activeDays[0] || null,
+        to: activeDays[activeDays.length - 1] || null,
+      };
+      continue;
+    }
+    const [from, to] = bounds[key];
+    ranges[key] = {
+      ...accumulateDays(entries.filter((entry) => entry.day >= from && entry.day <= to)),
+      from,
+      to,
+    };
+  }
+  const byDay = new Map(entries.map((entry) => [entry.day, entry]));
+  const trend = [];
+  for (let offset = -(TREND_DAYS - 1); offset <= 0; offset += 1) {
+    const date = shiftDayKey(todayKey, offset);
+    const entry = byDay.get(date);
+    trend.push({
+      date,
+      totals: entry ? { ...entry.totals } : emptyTotals(),
+      models: entry ? entry.models : [],
+    });
+  }
+  const today = ranges.today.totals;
+  const allTime = ranges.allTime.totals;
   return {
     generatedAt: now,
     todayKey,
     source,
     today,
     allTime,
+    ranges,
+    trend,
     coverage: {
       from: activeDays[0] || null,
       to: activeDays[activeDays.length - 1] || null,
       activeDays: activeDays.length,
     },
     models: {
-      today: modelRows(todayModels),
-      allTime: modelRows(allModels),
+      today: ranges.today.models,
+      allTime: ranges.allTime.models,
     },
     ...extra,
   };

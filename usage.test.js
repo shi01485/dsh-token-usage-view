@@ -95,6 +95,100 @@ test('loadLedgerSnapshot validates and aggregates the live ledger', async (t) =>
   assert.equal(await readFile(file, 'utf8'), raw);
 });
 
+test('loadLedgerSnapshot exposes range summaries and a complete 30-day trend', async (t) => {
+  const dir = await tempDir(t);
+  const file = join(dir, 'ledger.json');
+  const days = {
+    '2026-12-18': { alpha: { 'model-a': { inputTokens: 10, outputTokens: 5, cacheReadTokens: 20, cacheWriteTokens: 5, calls: 1 } } },
+    '2026-12-17': { alpha: { 'model-a': { inputTokens: 4, calls: 1 } } },
+    '2026-12-14': { alpha: { 'model-b': { inputTokens: 7, calls: 1 } } },
+    '2026-12-13': { alpha: { 'model-b': { inputTokens: 9, calls: 1 } } },
+    '2026-12-01': { beta: { 'model-c': { inputTokens: 11, calls: 1 } } },
+    '2026-11-30': { alpha: { 'model-b': { inputTokens: 13, calls: 1 } } },
+    '2026-11-19': { alpha: { 'model-a': { inputTokens: 15, calls: 1 } } },
+    '2026-11-18': { alpha: { 'model-a': { inputTokens: 17, calls: 1 } } },
+    '2026-12-16': { alpha: { 'model-a': { calls: 0 } } },
+  };
+  await writeFile(file, JSON.stringify({ version: 1, days }), 'utf8');
+  const snapshot = await loadLedgerSnapshot(file, new Date(2026, 11, 18, 12, 0, 0).getTime());
+
+  assert.equal(new Date(2026, 11, 18).getDay(), 5, 'fixture date should be a Friday');
+  assert.deepEqual(Object.keys(snapshot.ranges), ['today', 'yesterday', 'week', 'month', 'last30', 'allTime']);
+  const expected = {
+    today: { totalTokens: 40, calls: 1, activeDays: 1, from: '2026-12-18', to: '2026-12-18' },
+    yesterday: { totalTokens: 4, calls: 1, activeDays: 1, from: '2026-12-17', to: '2026-12-17' },
+    week: { totalTokens: 51, calls: 3, activeDays: 3, from: '2026-12-14', to: '2026-12-18' },
+    month: { totalTokens: 71, calls: 5, activeDays: 5, from: '2026-12-01', to: '2026-12-18' },
+    last30: { totalTokens: 99, calls: 7, activeDays: 7, from: '2026-11-19', to: '2026-12-18' },
+    allTime: { totalTokens: 116, calls: 8, activeDays: 8, from: '2026-11-18', to: '2026-12-18' },
+  };
+  for (const [key, want] of Object.entries(expected)) {
+    const range = snapshot.ranges[key];
+    assert.equal(range.totals.totalTokens, want.totalTokens, `${key} tokens`);
+    assert.equal(range.totals.calls, want.calls, `${key} calls`);
+    assert.equal(range.activeDays, want.activeDays, `${key} activeDays`);
+    assert.equal(range.from, want.from, `${key} from`);
+    assert.equal(range.to, want.to, `${key} to`);
+    assert.ok(Array.isArray(range.models));
+  }
+  assert.deepEqual(snapshot.ranges.today.totals, snapshot.today);
+  assert.deepEqual(snapshot.ranges.allTime.totals, snapshot.allTime);
+  assert.deepEqual(snapshot.ranges.allTime.models, snapshot.models.allTime);
+  assert.deepEqual(snapshot.ranges.today.models, snapshot.models.today);
+  assert.equal(snapshot.ranges.today.totals.cacheWriteTokens, 5);
+  assert.equal(snapshot.ranges.week.models[0].model, 'model-a');
+  assert.equal(snapshot.ranges.week.models[0].provider, 'alpha');
+  assert.equal(snapshot.ranges.week.models[0].totals.totalTokens, 44);
+  assert.equal(snapshot.ranges.month.models.length, 3);
+
+  assert.equal(snapshot.trend.length, 30);
+  assert.equal(snapshot.trend[0].date, '2026-11-19');
+  assert.equal(snapshot.trend[29].date, '2026-12-18');
+  assert.equal(snapshot.trend[0].totals.totalTokens, 15);
+  assert.equal(snapshot.trend[0].models[0].model, 'model-a');
+  assert.deepEqual(snapshot.trend[1], { date: '2026-11-20', totals: emptyTotals(), models: [] });
+  assert.equal(snapshot.trend[29].totals.totalTokens, 40);
+  assert.equal(snapshot.trend[29].models[0].model, 'model-a');
+  assert.equal(snapshot.trend.reduce((sum, day) => sum + day.totals.totalTokens, 0), expected.last30.totalTokens);
+});
+
+test('range and trend boundaries follow local Monday and month starts', async (t) => {
+  const dir = await tempDir(t);
+  const file = join(dir, 'ledger.json');
+  const days = {
+    '2026-12-13': { alpha: { 'model-a': { inputTokens: 5, calls: 1 } } },
+    '2026-12-14': { alpha: { 'model-a': { inputTokens: 7, calls: 1 } } },
+    '2026-12-20': { alpha: { 'model-a': { inputTokens: 11, calls: 1 } } },
+    '2026-12-21': { alpha: { 'model-a': { inputTokens: 13, calls: 1 } } },
+    '2026-12-31': { alpha: { 'model-a': { inputTokens: 17, calls: 1 } } },
+    '2027-01-01': { alpha: { 'model-a': { inputTokens: 19, calls: 1 } } },
+  };
+  await writeFile(file, JSON.stringify({ version: 1, days }), 'utf8');
+  assert.equal(new Date(2026, 11, 13).getDay(), 0, 'fixture date should be a Sunday');
+  assert.equal(new Date(2026, 11, 14).getDay(), 1, 'fixture date should be a Monday');
+
+  const sunday = await loadLedgerSnapshot(file, new Date(2026, 11, 20, 12, 0, 0).getTime());
+  assert.deepEqual(
+    [sunday.ranges.week.totals.totalTokens, sunday.ranges.week.from, sunday.ranges.week.to, sunday.ranges.week.activeDays],
+    [18, '2026-12-14', '2026-12-20', 2],
+  );
+  assert.equal(sunday.ranges.month.totals.totalTokens, 23);
+  assert.equal(sunday.ranges.last30.from, '2026-11-21');
+  assert.equal(sunday.ranges.last30.totals.totalTokens, 23);
+  assert.equal(sunday.ranges.allTime.totals.totalTokens, 72);
+
+  const monday = await loadLedgerSnapshot(file, new Date(2026, 11, 21, 12, 0, 0).getTime());
+  assert.deepEqual([monday.ranges.week.totals.totalTokens, monday.ranges.week.from, monday.ranges.week.activeDays], [13, '2026-12-21', 1]);
+  assert.equal(monday.ranges.month.totals.totalTokens, 36);
+  assert.equal(monday.ranges.last30.from, '2026-11-22');
+
+  const newYear = await loadLedgerSnapshot(file, new Date(2027, 0, 1, 12, 0, 0).getTime());
+  assert.deepEqual([newYear.ranges.week.from, newYear.ranges.week.totals.totalTokens], ['2026-12-28', 36]);
+  assert.deepEqual([newYear.ranges.month.from, newYear.ranges.month.totals.totalTokens], ['2027-01-01', 19]);
+  assert.deepEqual([newYear.ranges.last30.from, newYear.ranges.last30.totals.totalTokens], ['2026-12-03', 72]);
+  assert.deepEqual(newYear.trend.map((day) => day.date).slice(-2), ['2026-12-31', '2027-01-01']);
+});
+
 test('loadLedgerSnapshot returns null for missing or empty ledgers and rejects malformed JSON', async (t) => {
   const dir = await tempDir(t);
   assert.equal(await loadLedgerSnapshot(join(dir, 'missing.json')), null);
